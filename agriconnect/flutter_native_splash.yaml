@@ -1,0 +1,28 @@
+# Flutter Native Splash Configuration
+# Run: dart run flutter_native_splash:create
+
+flutter_native_splash:
+  # Background color (green for agriculture theme)
+  color: "#4CAF50"
+  
+  # Splash image (logo)
+  image: assets/images/logo.png
+  
+  # Android specific
+  android: true
+  android_12: true
+  
+  # iOS specific  
+  ios: true
+  
+  # Web specific
+  web: true
+  
+  # Branding (optional - tagline below logo)
+  branding: assets/images/branding.png
+  
+  # Android 12+ specific
+  android_12:
+    image: assets/images/logo.png
+    color: "#4CAF50"
+    icon_background_color: "#4CAF50"

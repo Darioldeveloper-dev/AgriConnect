@@ -1,0 +1,784 @@
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../../application/providers/app_providers.dart';
+import '../../../application/notifiers/crop_notifier.dart';
+import '../../../core/constants/kenya_counties.dart';
+import '../../../domain/entities/crop.dart';
+
+class AddCropScreen extends ConsumerStatefulWidget {
+  const AddCropScreen({super.key});
+
+  @override
+  ConsumerState<AddCropScreen> createState() => _AddCropScreenState();
+}
+
+class _AddCropScreenState extends ConsumerState<AddCropScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _cropNameController = TextEditingController();
+  final _priceController = TextEditingController();
+  final _quantityController = TextEditingController();
+  final _descriptionController = TextEditingController();
+
+  CropCategory? _selectedCategory;
+  UnitType? _selectedUnit;
+  String? _selectedCounty;
+  String? _selectedSubcounty;
+  List<XFile> _selectedImages = [];
+
+  @override
+  void dispose() {
+    _cropNameController.dispose();
+    _priceController.dispose();
+    _quantityController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickImages() async {
+    if (_selectedImages.length >= 5) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Maximum 5 images allowed'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    final ImagePicker picker = ImagePicker();
+    final List<XFile> images = await picker.pickMultiImage();
+    
+    if (images.isNotEmpty) {
+      setState(() {
+        final remainingSlots = 5 - _selectedImages.length;
+        final imagesToAdd = images.take(remainingSlots).toList();
+        _selectedImages.addAll(imagesToAdd);
+        
+        if (images.length > remainingSlots) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Only $remainingSlots image${remainingSlots == 1 ? '' : 's'} added (max 5 total)',
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+      });
+    }
+  }
+
+  void _removeImage(int index) {
+    setState(() {
+      _selectedImages.removeAt(index);
+    });
+  }
+
+  Future<void> _showImagePreview(XFile image) async {
+    final bytes = await image.readAsBytes();
+    if (!mounted) return;
+    
+    showDialog(
+      context: context,
+      builder: (context) => Dialog(
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            // Full image
+            Center(
+              child: InteractiveViewer(
+                child: Image.memory(bytes),
+              ),
+            ),
+            // Close button
+            Positioned(
+              top: 16,
+              right: 16,
+              child: IconButton(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                  foregroundColor: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleSubmit() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    if (_selectedImages.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please add at least one image')),
+      );
+      return;
+    }
+
+    HapticFeedback.mediumImpact();
+
+    final userAsync = ref.read(currentUserProvider);
+    final user = userAsync.value;
+
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please login first')),
+      );
+      return;
+    }
+
+    // Show upload progress dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 16),
+            Text(
+              'Uploading ${_selectedImages.length} image${_selectedImages.length == 1 ? '' : 's'}...',
+              style: const TextStyle(fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'This may take a moment',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey[600],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      final cropNotifier = ref.read(cropNotifierProvider);
+
+      await cropNotifier.createCrop(
+        farmerId: user.id,
+        cropName: _cropNameController.text.trim(),
+        category: _selectedCategory!,
+        price: double.parse(_priceController.text),
+        unit: _selectedUnit!,
+        quantityAvailable: int.parse(_quantityController.text),
+        locationCounty: _selectedCounty!,
+        locationSubcounty: _selectedSubcounty,
+        description: _descriptionController.text.trim().isEmpty
+            ? null
+            : _descriptionController.text.trim(),
+        images: _selectedImages,
+      );
+
+      if (mounted) {
+        Navigator.pop(context); // Close progress dialog
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Crop listed successfully!'),
+            backgroundColor: Colors.green,
+            duration: Duration(seconds: 2),
+          ),
+        );
+        Navigator.pop(context); // Close add crop screen
+      }
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context); // Close progress dialog
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to create listing: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final userAsync = ref.watch(currentUserProvider);
+    final user = userAsync.value;
+    final isLoading = ref.watch(loadingProvider);
+
+    // Set default county from user profile
+    if (_selectedCounty == null && user?.locationCounty != null) {
+      _selectedCounty = user!.locationCounty;
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Add Crop Listing'),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Images section
+              Text(
+                'Product Photos* (${_selectedImages.length}/5)',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: _selectedImages.isEmpty ? Colors.red : null,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _selectedImages.isEmpty
+                    ? 'At least 1 photo required'
+                    : 'First photo will be the main thumbnail',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _selectedImages.isEmpty
+                      ? Colors.red[700]
+                      : Colors.grey[600],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Image picker
+              SizedBox(
+                height: 120,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    // Add image button
+                    InkWell(
+                      onTap: _selectedImages.length < 5 ? _pickImages : null,
+                      child: Container(
+                        width: 120,
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: _selectedImages.length >= 5
+                                ? Colors.grey
+                                : Colors.blue,
+                            width: 2,
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                          color: _selectedImages.length >= 5
+                              ? Colors.grey[200]
+                              : null,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.add_photo_alternate,
+                              size: 40,
+                              color: _selectedImages.length >= 5
+                                  ? Colors.grey
+                                  : Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _selectedImages.isEmpty
+                                  ? 'Add Photos'
+                                  : _selectedImages.length >= 5
+                                      ? 'Max Reached'
+                                      : 'Add More\n(${5 - _selectedImages.length} left)',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: _selectedImages.length >= 5
+                                    ? Colors.grey
+                                    : null,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+
+                    // Selected images with drag & drop
+                    ..._selectedImages.asMap().entries.map((entry) {
+                      final index = entry.key;
+                      final image = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: LongPressDraggable<int>(
+                          data: index,
+                          feedback: Opacity(
+                            opacity: 0.7,
+                            child: Material(
+                              elevation: 8,
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: 120,
+                                height: 120,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.blue, width: 3),
+                                ),
+                                child: FutureBuilder<Uint8List>(
+                                  future: image.readAsBytes(),
+                                  builder: (context, snapshot) {
+                                    if (snapshot.hasData) {
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.memory(snapshot.data!, fit: BoxFit.cover),
+                                      );
+                                    }
+                                    return const Center(child: CircularProgressIndicator());
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                          childWhenDragging: Opacity(
+                            opacity: 0.3,
+                            child: Container(
+                              width: 120,
+                              height: 120,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey, width: 2, style: BorderStyle.solid),
+                                color: Colors.grey[200],
+                              ),
+                            ),
+                          ),
+                          onDragStarted: () {
+                            HapticFeedback.mediumImpact();
+                          },
+                          onDragCompleted: () {
+                            HapticFeedback.lightImpact();
+                          },
+                          child: DragTarget<int>(
+                            onAcceptWithDetails: (details) {
+                              final draggedIndex = details.data;
+                              setState(() {
+                                final draggedImage = _selectedImages[draggedIndex];
+                                _selectedImages.removeAt(draggedIndex);
+                                final newIndex = draggedIndex < index ? index - 1 : index;
+                                _selectedImages.insert(newIndex, draggedImage);
+                              });
+                              HapticFeedback.mediumImpact();
+                            },
+                            builder: (context, candidateData, rejectedData) {
+                              return Stack(
+                          children: [
+                            GestureDetector(
+                              onTap: () => _showImagePreview(image),
+                              child: FutureBuilder<Uint8List>(
+                                future: image.readAsBytes(),
+                                builder: (context, snapshot) {
+                                  if (snapshot.hasData) {
+                                    return Container(
+                                      width: 120,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(12),
+                                        image: DecorationImage(
+                                          image: MemoryImage(snapshot.data!),
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return Container(
+                                    width: 120,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(12),
+                                      color: Colors.grey[200],
+                                    ),
+                                    child: const Center(child: CircularProgressIndicator()),
+                                  );
+                                },
+                              ),
+                            ),
+                            // Main photo badge
+                            if (index == 0)
+                              Positioned(
+                                top: 4,
+                                left: 4,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.star,
+                                        size: 12,
+                                        color: Colors.white,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'MAIN',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            // Remove button
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: IconButton(
+                                icon: const Icon(Icons.close),
+                                tooltip: 'Remove image',
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  _removeImage(index);
+                                },
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.black54,
+                                  foregroundColor: Colors.white,
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size(24, 24),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                            },
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 8),
+              if (_selectedImages.length > 1)
+                Center(
+                  child: Text(
+                    'Long press and drag to reorder images',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.grey[600],
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 24),
+
+              // Crop name
+              TextFormField(
+                controller: _cropNameController,
+                decoration: const InputDecoration(
+                  labelText: 'Crop Name*',
+                  hintText: 'e.g., Tomatoes, Maize, Potatoes',
+                  prefixIcon: Icon(Icons.agriculture),
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Please enter crop name';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Category
+              DropdownButtonFormField<CropCategory>(
+                value: _selectedCategory,
+                decoration: InputDecoration(
+                  labelText: 'Category*',
+                  prefixIcon: const Icon(Icons.category),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.help_outline, size: 20),
+                    tooltip: 'Choose the category that best describes your crop. This helps buyers find your listing.',
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('Crop Category'),
+                          content: const Text(
+                            'Select the category that best fits your crop:\\n\\n'
+                            '• Vegetables: Tomatoes, cabbage, kale\\n'
+                            '• Grains: Maize, wheat, rice\\n'
+                            '• Fruits: Bananas, mangoes, avocados\\n'
+                            '• Legumes: Beans, peas, lentils\\n\\n'
+                            'Correct categorization helps buyers find your listing faster.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('Got it'),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                items: CropCategory.values.map((category) {
+                  return DropdownMenuItem(
+                    value: category,
+                    child: Text(category.displayName),
+                  );
+                }).toList(),
+                onChanged: (value) {
+                  setState(() {
+                    _selectedCategory = value;
+                  });
+                },
+                validator: (value) {
+                  if (value == null) {
+                    return 'Please select a category';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Price and Unit
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _priceController,
+                      decoration: const InputDecoration(
+                        labelText: 'Price (KSh)*',
+                        prefixText: 'KSh ',
+                        prefixIcon: Icon(Icons.attach_money),
+                        helperText: 'Typical range: 50-5000 per unit',
+                        helperMaxLines: 2,
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      onChanged: (value) {
+                        setState(() {}); // Rebuild for helper text
+                      },
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return 'Price is required';
+                        }
+                        final price = double.tryParse(value);
+                        if (price == null || price <= 0) {
+                          return 'Must be greater than 0';
+                        }
+                        if (price > 1000000) {
+                          return 'Price seems too high (max 1M)';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: DropdownButtonFormField<UnitType>(
+                      value: _selectedUnit,
+                      decoration: const InputDecoration(
+                        labelText: 'Unit*',
+                      ),
+                      items: UnitType.values.map((unit) {
+                        return DropdownMenuItem(
+                          value: unit,
+                          child: Text(unit.displayName),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        setState(() {
+                          _selectedUnit = value;
+                        });
+                      },
+                      validator: (value) {
+                        if (value == null) {
+                          return 'Required';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // Quantity with +/- buttons
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline),
+                    tooltip: 'Decrease quantity',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      int current = int.tryParse(_quantityController.text) ?? 1;
+                      if (current > 1) {
+                        _quantityController.text = (current - 1).toString();
+                      }
+                    },
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _quantityController,
+                      decoration: InputDecoration(
+                        labelText: 'Quantity Available*',
+                        prefixIcon: const Icon(Icons.inventory),
+                        helperText: _selectedUnit != null
+                            ? 'How many ${_selectedUnit!.displayName}s available?'
+                            : 'Select a unit above first',
+                        helperMaxLines: 2,
+                      ),
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                      ],
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return 'Quantity is required';
+                        }
+                        final qty = int.tryParse(value);
+                        if (qty == null || qty < 1) {
+                          return 'Must be at least 1';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline),
+                    tooltip: 'Increase quantity',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      int current = int.tryParse(_quantityController.text) ?? 0;
+                      _quantityController.text = (current + 1).toString();
+                    },
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // Location - Searchable County
+              Autocomplete<String>(
+                initialValue: _selectedCounty != null ? TextEditingValue(text: _selectedCounty!) : null,
+                optionsBuilder: (TextEditingValue textEditingValue) {
+                  if (textEditingValue.text.isEmpty) {
+                    return KenyaCounties.all;
+                  }
+                  return KenyaCounties.all.where((String county) {
+                    return county.toLowerCase().contains(textEditingValue.text.toLowerCase());
+                  });
+                },
+                onSelected: (String selection) {
+                  setState(() {
+                    _selectedCounty = selection;
+                  });
+                },
+                fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
+                  return TextFormField(
+                    controller: controller,
+                    focusNode: focusNode,
+                    decoration: InputDecoration(
+                      labelText: 'County*',
+                      prefixIcon: const Icon(Icons.location_on),
+                      suffixIcon: controller.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                controller.clear();
+                                setState(() {
+                                  _selectedCounty = null;
+                                });
+                              },
+                            )
+                          : const Icon(Icons.search),
+                      helperText: 'Type to search counties',
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Please select county';
+                      }
+                      if (!KenyaCounties.all.contains(value)) {
+                        return 'Please select a valid county';
+                      }
+                      return null;
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Sub-county (optional)
+              TextFormField(
+                decoration: const InputDecoration(
+                  labelText: 'Sub-County (Optional)',
+                  hintText: 'e.g., Westlands, Embakasi',
+                  prefixIcon: Icon(Icons.location_city),
+                ),
+                onChanged: (value) {
+                  _selectedSubcounty = value.isEmpty ? null : value;
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Description
+              TextFormField(
+                controller: _descriptionController,
+                decoration: const InputDecoration(
+                  labelText: 'Description (Optional)',
+                  hintText: 'Tell buyers more about your crop...',
+                  alignLabelWithHint: true,
+                ),
+                maxLines: 4,
+                maxLength: 500,
+                buildCounter: (context, {required currentLength, required isFocused, maxLength}) {
+                  return Text(
+                    '$currentLength/$maxLength',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: currentLength >= 450 
+                          ? Colors.orange 
+                          : currentLength >= 500
+                              ? Colors.red
+                              : Colors.grey[600],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 32),
+
+              // Submit button
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: isLoading ? null : _handleSubmit,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('List Crop'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

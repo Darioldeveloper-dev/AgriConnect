@@ -1,0 +1,35 @@
+﻿AgriConnect v1.0.0 - Production Release
+========================================
+
+Build Date: November 26, 2025 - 6:37 AM
+File: AgriConnect-v1.0.0-release.apk
+Size: 60.52 MB
+Version Code: 1
+Min SDK: Android 21 (Lollipop 5.0+)
+Target SDK: Android 34
+
+Release Notes:
+--------------
+ Complete production release with all 104 issues resolved
+ Farmer, Buyer, and Admin authentication
+ Multi-image crop listing management
+ Real-time messaging system
+ Smart search and filters
+ Location-based browsing
+ Offline draft support
+ Admin dashboard with moderation
+ Material Design 3 theming
+ Accessibility enhancements
+
+Distribution:
+-------------
+- Internal testing: Ready
+- Google Play: Ready for upload
+- Direct install: Enable "Unknown Sources" on Android device
+
+Installation:
+-------------
+1. Transfer APK to Android device
+2. Enable Settings > Security > Install from Unknown Sources
+3. Open file manager and tap the APK
+4. Follow installation prompts

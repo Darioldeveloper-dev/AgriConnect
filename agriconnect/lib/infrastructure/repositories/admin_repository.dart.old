@@ -1,0 +1,396 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../domain/models/report.dart';
+import '../../domain/models/user_action.dart';
+import '../../domain/models/admin_stats.dart';
+
+class AdminRepository {
+  final SupabaseClient _client;
+
+  AdminRepository(this._client);
+
+  // ==================== REPORTS ====================
+
+  /// Submit a new report
+  Future<void> submitReport({
+    required String cropId,
+    required String reporterId,
+    required String reason,
+    String? additionalDetails,
+  }) async {
+    await _client.from('reports').insert({
+      'crop_id': cropId,
+      'reporter_id': reporterId,
+      'reason': reason,
+      'additional_details': additionalDetails,
+      'status': 'pending',
+    });
+  }
+
+  /// Get all reports (admin only)
+  Future<List<Report>> getAllReports({
+    ReportStatus? status,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    var query = _client
+        .from('reports')
+        .select('''
+          *,
+          crop:crops(crop_name),
+          reporter:profiles!reports_reporter_id_fkey(name),
+          reviewer:profiles!reports_reviewed_by_fkey(name)
+        ''')
+        .order('created_at', ascending: false)
+        .range(offset, offset + limit - 1);
+
+    if (status != null) {
+      query = query.eq('status', status.name);
+    }
+
+    final data = await query;
+    
+    return (data as List).map((json) {
+      final report = Map<String, dynamic>.from(json);
+      report['crop_title'] = json['crop']?['crop_name'];
+      report['reporter_name'] = json['reporter']?['name'];
+      report['reviewer_name'] = json['reviewer']?['name'];
+      report.remove('crop');
+      report.remove('reporter');
+      report.remove('reviewer');
+      return Report.fromJson(report);
+    }).toList();
+  }
+
+  /// Get report by ID
+  Future<Report> getReportById(String reportId) async {
+    final data = await _client
+        .from('reports')
+        .select('''
+          *,
+          crop:crops(crop_name),
+          reporter:profiles!reports_reporter_id_fkey(name),
+          reviewer:profiles!reports_reviewed_by_fkey(name)
+        ''')
+        .eq('id', reportId)
+        .single();
+
+    final report = Map<String, dynamic>.from(data);
+    report['crop_title'] = data['crop']?['crop_name'];
+    report['reporter_name'] = data['reporter']?['name'];
+    report['reviewer_name'] = data['reviewer']?['name'];
+    report.remove('crop');
+    report.remove('reporter');
+    report.remove('reviewer');
+    
+    return Report.fromJson(report);
+  }
+
+  /// Update report status
+  Future<void> updateReportStatus({
+    required String reportId,
+    required ReportStatus status,
+    required String reviewedBy,
+    String? adminNotes,
+  }) async {
+    await _client.from('reports').update({
+      'status': status.name,
+      'reviewed_by': reviewedBy,
+      'reviewed_at': DateTime.now().toIso8601String(),
+      'admin_notes': adminNotes,
+    }).eq('id', reportId);
+  }
+
+  /// Stream pending reports count
+  Stream<int> streamPendingReportsCount() {
+    return _client
+        .from('reports')
+        .stream(primaryKey: ['id'])
+        .eq('status', 'pending')
+        .map((data) => data.length);
+  }
+
+  // ==================== USER MANAGEMENT ====================
+
+  /// Get all users with filters
+  Future<List<Map<String, dynamic>>> getAllUsers({
+    String? searchQuery,
+    String? role,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    var query = _client
+        .from('profiles')
+        .select('*')
+        .order('created_at', ascending: false)
+        .range(offset, offset + limit - 1);
+
+    if (searchQuery != null && searchQuery.isNotEmpty) {
+      query = query.or('name.ilike.%$searchQuery%,email.ilike.%$searchQuery%');
+    }
+
+    if (role != null) {
+      query = query.eq('role', role);
+    }
+
+    return List<Map<String, dynamic>>.from(await query);
+  }
+
+  /// Get user details with actions history
+  Future<Map<String, dynamic>> getUserDetails(String userId) async {
+    final profile = await _client
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+    final actions = await _client
+        .from('user_actions')
+        .select('''
+          *,
+          admin:profiles!user_actions_performed_by_fkey(name)
+        ''')
+        .eq('user_id', userId)
+        .order('created_at', ascending: false);
+
+    final crops = await _client
+        .from('crops')
+        .select('id, crop_name, status, created_at')
+        .eq('farmer_id', userId)
+        .order('created_at', ascending: false)
+        .limit(10);
+
+    return {
+      'profile': profile,
+      'actions': actions,
+      'crops': crops,
+    };
+  }
+
+  /// Get user status (active, suspended, banned)
+  Future<String> getUserStatus(String userId) async {
+    final result = await _client.rpc('get_user_status', params: {'user_id': userId});
+    return result as String;
+  }
+
+  // ==================== USER ACTIONS ====================
+
+  /// Warn user
+  Future<void> warnUser({
+    required String userId,
+    required String reason,
+    required String performedBy,
+  }) async {
+    await _client.from('user_actions').insert({
+      'user_id': userId,
+      'action_type': 'warned',
+      'reason': reason,
+      'performed_by': performedBy,
+    });
+  }
+
+  /// Suspend user
+  Future<void> suspendUser({
+    required String userId,
+    required String reason,
+    required String performedBy,
+    required DateTime expiresAt,
+  }) async {
+    await _client.from('user_actions').insert({
+      'user_id': userId,
+      'action_type': 'suspended',
+      'reason': reason,
+      'performed_by': performedBy,
+      'expires_at': expiresAt.toIso8601String(),
+    });
+  }
+
+  /// Ban user permanently
+  Future<void> banUser({
+    required String userId,
+    required String reason,
+    required String performedBy,
+  }) async {
+    await _client.from('user_actions').insert({
+      'user_id': userId,
+      'action_type': 'banned',
+      'reason': reason,
+      'performed_by': performedBy,
+    });
+  }
+
+  /// Unban user
+  Future<void> unbanUser({
+    required String userId,
+    required String reason,
+    required String performedBy,
+  }) async {
+    await _client.from('user_actions').insert({
+      'user_id': userId,
+      'action_type': 'unbanned',
+      'reason': reason,
+      'performed_by': performedBy,
+    });
+  }
+
+  /// Get all user actions (moderation log)
+  Future<List<UserAction>> getAllUserActions({
+    String? userId,
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    var query = _client
+        .from('user_actions')
+        .select('''
+          *,
+          user:profiles!user_actions_user_id_fkey(name),
+          admin:profiles!user_actions_performed_by_fkey(name)
+        ''')
+        .order('created_at', ascending: false)
+        .range(offset, offset + limit - 1);
+
+    if (userId != null) {
+      query = query.eq('user_id', userId);
+    }
+
+    final data = await query;
+
+    return (data as List).map((json) {
+      final action = Map<String, dynamic>.from(json);
+      action['user_name'] = json['user']?['name'];
+      action['admin_name'] = json['admin']?['name'];
+      action.remove('user');
+      action.remove('admin');
+      return UserAction.fromJson(action);
+    }).toList();
+  }
+
+  // ==================== LISTINGS MANAGEMENT ====================
+
+  /// Remove listing
+  Future<void> removeListing({
+    required String cropId,
+    required String reason,
+    required String performedBy,
+  }) async {
+    // Delete the crop
+    await _client.from('crops').delete().eq('id', cropId);
+
+    // Log the action
+    final crop = await _client
+        .from('crops')
+        .select('farmer_id')
+        .eq('id', cropId)
+        .maybeSingle();
+
+    if (crop != null) {
+      await _client.from('user_actions').insert({
+        'user_id': crop['farmer_id'],
+        'action_type': 'listing_removed',
+        'reason': reason,
+        'performed_by': performedBy,
+        'metadata': {'crop_id': cropId},
+      });
+    }
+  }
+
+  /// Feature listing (promote)
+  Future<void> featureListing({
+    required String cropId,
+    required String performedBy,
+  }) async {
+    // You would add a 'featured' column to crops table
+    // For now, just log the action
+    final crop = await _client
+        .from('crops')
+        .select('farmer_id')
+        .eq('id', cropId)
+        .single();
+
+    await _client.from('user_actions').insert({
+      'user_id': crop['farmer_id'],
+      'action_type': 'listing_featured',
+      'reason': 'Featured by admin',
+      'performed_by': performedBy,
+      'metadata': {'crop_id': cropId},
+    });
+  }
+
+  // ==================== DASHBOARD STATS ====================
+
+  /// Get dashboard statistics
+  Future<AdminDashboardStats> getDashboardStats() async {
+    final data = await _client.from('admin_dashboard_stats').select().single();
+    return AdminDashboardStats.fromJson(data);
+  }
+
+  /// Get analytics data for charts
+  Future<AdminAnalytics> getAnalytics() async {
+    // User growth (last 30 days)
+    final userGrowth = await _client.rpc('get_user_growth_30d');
+    
+    // Listing trends (last 30 days)
+    final listingTrends = await _client.rpc('get_listing_trends_30d');
+    
+    // Report categories
+    final reportStats = await _client
+        .from('reports')
+        .select('reason')
+        .then((data) {
+      final Map<String, int> categories = {};
+      for (final report in data) {
+        final reason = report['reason'] as String;
+        categories[reason] = (categories[reason] ?? 0) + 1;
+      }
+      return categories;
+    });
+
+    // Top farmers by listing count
+    final topFarmers = await _client
+        .from('crops')
+        .select('farmer_id, profiles(name)')
+        .then((data) {
+      final Map<String, int> farmers = {};
+      for (final crop in data) {
+        final name = crop['profiles']?['name'] ?? 'Unknown';
+        farmers[name] = (farmers[name] ?? 0) + 1;
+      }
+      // Sort and take top 10
+      final sorted = farmers.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      return Map.fromEntries(sorted.take(10));
+    });
+
+    return AdminAnalytics(
+      userGrowthData: Map<String, int>.from(userGrowth ?? {}),
+      listingTrends: Map<String, int>.from(listingTrends ?? {}),
+      reportCategories: reportStats,
+      topFarmers: topFarmers,
+    );
+  }
+
+  // ==================== SETTINGS ====================
+
+  /// Get admin setting
+  Future<dynamic> getSetting(String key) async {
+    final data = await _client
+        .from('admin_settings')
+        .select('value')
+        .eq('key', key)
+        .maybeSingle();
+    return data?['value'];
+  }
+
+  /// Update admin setting
+  Future<void> updateSetting({
+    required String key,
+    required dynamic value,
+    required String updatedBy,
+  }) async {
+    await _client.from('admin_settings').upsert({
+      'key': key,
+      'value': value,
+      'updated_by': updatedBy,
+      'updated_at': DateTime.now().toIso8601String(),
+    });
+  }
+}

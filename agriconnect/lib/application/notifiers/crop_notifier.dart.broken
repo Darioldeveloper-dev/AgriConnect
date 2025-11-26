@@ -1,0 +1,236 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../domain/entities/crop.dart';
+import '../../domain/repositories/crop_repository.dart';
+import '../../infrastructure/services/storage_service.dart';
+import '../providers/app_providers.dart';
+
+/// Crop notifier provider
+final cropNotifierProvider = Provider<CropNotifier>((ref) {
+  return CropNotifier(ref);
+});
+
+/// Crop notifier - handles crop CRUD actions
+class CropNotifier {
+  final Ref _ref;
+
+  CropNotifier(this._ref);
+
+  CropRepository get _cropRepo => _ref.read(cropRepositoryProvider);
+
+  /// Create new crop listing with images
+  Future<Crop> createCrop({
+    required String farmerId,
+    required String cropName,
+    required CropCategory category,
+    required double price,
+    required UnitType unit,
+    required int quantityAvailable,
+    required String locationCounty,
+    String? description,
+    String? locationSubcounty,
+    required List<XFile> images,
+  }) async {
+    try {
+      _ref.read(loadingProvider.notifier).state = true;
+      _ref.read(errorMessageProvider.notifier).state = null;
+
+      // Step 1: Upload images to Supabase Storage
+      final imageUrls = await StorageService.uploadCropImages(
+        farmerId: farmerId,
+        images: images,
+      );
+
+      // Step 2: Create crop listing in database
+      final crop = await _cropRepo.createCrop(
+        farmerId: farmerId,
+        cropName: cropName,
+        category: category,
+        price: price,
+        unit: unit,
+        quantityAvailable: quantityAvailable,
+        locationCounty: locationCounty,
+        description: description,
+        locationSubcounty: locationSubcounty,
+        imageUrls: imageUrls,
+      );
+
+      // Refresh crops list
+      _ref.invalidate(mycropsProvider);
+      _ref.invalidate(cropsProvider);
+
+      return crop;
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      
+      // If there was an error, we might want to clean up uploaded images
+      // But for now, we'll let them remain (they won't be linked to any crop)
+      
+      rethrow;
+    } finally {
+      _ref.read(loadingProvider.notifier).state = false;
+    }
+  }
+
+  /// Update existing crop listing
+  Future<Crop> updateCrop({
+    required String cropId,
+    String? cropName,
+    CropCategory? category,
+    double? price,
+    UnitType? unit,
+    int? quantityAvailable,
+    String? description,
+    String? locationCounty,
+    String? locationSubcounty,
+    ListingStatus? status,
+    List<String>? existingImageUrls,
+    List<XFile>? newImages,
+  }) async {
+    try {
+      _ref.read(loadingProvider.notifier).state = true;
+      _ref.read(errorMessageProvider.notifier).state = null;
+
+      // Upload new images if provided
+      List<String> uploadedImageUrls = [];
+      if (newImages != null && newImages.isNotEmpty) {
+        uploadedImageUrls = await StorageService.uploadCropImages(
+          farmerId: cropId, // Using cropId as farmerId for organization
+          images: newImages,
+        );
+      }
+
+      // Combine existing and new image URLs
+      final allImageUrls = [
+        ...(existingImageUrls ?? []),
+        ...uploadedImageUrls,
+      ];
+
+      final crop = await _cropRepo.updateCrop(
+        cropId: cropId,
+        cropName: cropName,
+        category: category,
+        price: price,
+        unit: unit,
+        quantityAvailable: quantityAvailable,
+        description: description,
+        locationCounty: locationCounty,
+        locationSubcounty: locationSubcounty,
+        status: status,
+        imageUrls: allImageUrls.isNotEmpty ? allImageUrls.cast<String>() : null,
+      );
+
+      // Refresh crops
+      _ref.invalidate(mycropsProvider);
+      _ref.invalidate(cropsProvider);
+      _ref.invalidate(cropProvider(cropId));
+
+      return crop;
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      rethrow;
+    } finally {
+      _ref.read(loadingProvider.notifier).state = false;
+    }
+  }
+
+  /// Delete crop listing
+  Future<void> deleteCrop(String cropId, List<String>? imageUrls) async {
+    try {
+      _ref.read(loadingProvider.notifier).state = true;
+      _ref.read(errorMessageProvider.notifier).state = null;
+
+      // Delete from database first
+      await _cropRepo.deleteCrop(cropId);
+
+      // Then delete images from storage
+      if (imageUrls != null && imageUrls.isNotEmpty) {
+        await StorageService.deleteCropImages(imageUrls);
+      }
+
+      // Refresh crops
+      _ref.invalidate(mycropsProvider);
+      _ref.invalidate(cropsProvider);
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      rethrow;
+    } finally {
+      _ref.read(loadingProvider.notifier).state = false;
+    }
+  }
+
+  /// Mark crop as sold
+  Future<Crop> markAsSold(String cropId) async {
+    return updateCrop(
+      cropId: cropId,
+      status: ListingStatus.sold,
+    );
+  }
+
+  /// Renew expired listing (extend by 7 days)
+  Future<Crop> renewListing(String cropId) async {
+    final newExpiryDate = DateTime.now().add(const Duration(days: 7));
+    // Get the crop first
+    final cropRepo = _ref.read(cropRepositoryProvider);
+    final crops = await cropRepo.getCrops();
+    final crop = crops.firstWhere((c) => c.id == cropId);
+    
+    return updateCrop(
+      cropId: cropId,
+      cropName: crop.cropName,
+      category: crop.category,
+      price: crop.price,
+      unit: crop.unit,
+      quantityAvailable: crop.quantityAvailable,
+      locationCounty: crop.locationCounty,
+      description: crop.description,
+      locationSubcounty: crop.locationSubcounty,
+      imageUrls: crop.imageUrls,
+      status: ListingStatus.available,
+    );
+  }
+
+  /// Save/bookmark a crop
+  Future<void> saveCrop(String userId, String cropId) async {
+    try {
+      await _cropRepo.toggleSaveCrop(userId, cropId);
+      _ref.invalidate(savedCropsProvider);
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      rethrow;
+    }
+  }
+
+  /// Unsave/remove bookmark
+  Future<void> unsaveCrop(String userId, String cropId) async {
+    try {
+      await _cropRepo.toggleSaveCrop(userId, cropId);
+      _ref.invalidate(savedCropsProvider);
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      rethrow;
+    }
+  }
+
+  /// Toggle save state (returns true if now saved, false if unsaved)
+  Future<bool> toggleSave(String userId, String cropId) async {
+    try {
+      final isSaved = await _cropRepo.toggleSaveCrop(userId, cropId);
+      _ref.invalidate(savedCropsProvider);
+      return isSaved;
+    } catch (e) {
+      _ref.read(errorMessageProvider.notifier).state = e.toString();
+      rethrow;
+    }
+  }
+
+  /// Increment view count
+  Future<void> incrementViewCount(String cropId) async {
+    try {
+      await _cropRepo.incrementViewCount(cropId);
+    } catch (e) {
+      // Silent fail on view count
+      print('Error incrementing view count: $e');
+    }
+  }
+}

@@ -1,0 +1,117 @@
+# ============================================================================
+# AgriConnect - Git Ignore File
+# Excludes sensitive data, build artifacts, and IDE configs
+# ============================================================================
+
+# Environment Variables (CRITICAL - Contains Supabase Keys)
+**/.env
+**/.env.*
+!**/.env.example
+**/local.properties
+
+# Credentials (CRITICAL - DO NOT COMMIT)
+**/AgriConnect-Credentials.txt
+**/credentials/
+**/Credentials/
+
+# Flutter Build Artifacts
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/.pub-cache/
+**/.pub/
+**/generated_plugin_registrant.dart
+**/flutter_export_environment.sh
+
+# Android Build Artifacts
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/android/.gradle/
+**/android/captures/
+**/android/gradle-wrapper.jar
+**/android/.cxx/
+**/android/local.properties
+**/*.jks
+**/*.keystore
+
+# iOS Build Artifacts
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/.symlinks/
+**/ios/Pods/
+**/ios/.generated/
+**/ios/Flutter/App.framework
+**/ios/Flutter/Generated.xcconfig
+**/ios/ServiceDefinitions.json
+**/ios/Runner/GeneratedPluginRegistrant.*
+
+# APK/App Bundles (Large Files - Optional, can track releases separately)
+**/*.apk
+**/*.aab
+**/*.ipa
+
+# IDE - VSCode
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# IDE - Android Studio
+.idea/
+*.iml
+*.ipr
+*.iws
+.gradle/
+local.properties
+
+# IDE - IntelliJ
+.idea_modules/
+*.swp
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Backup Files
+*~
+*.backup
+*.bak
+*.orig
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Coverage
+coverage/
+*.lcov
+
+# Testing
+test/.test_coverage.dart
+
+# Miscellaneous
+*.class
+*.lock
+*.pyc
+*.swp
+.svn/
+
+# Supabase Local Development (Optional - Keep configs, exclude secrets)
+supabase/.branches
+supabase/.temp
+
+# Scripts that might contain hardcoded values
+# (Review these before committing)
+scripts/*.local.ps1

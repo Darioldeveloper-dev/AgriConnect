@@ -1,0 +1,27 @@
+# Flutter Launcher Icons Configuration
+# Run: dart run flutter_launcher_icons:main
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/images/app_icon.png"
+  
+  # Android adaptive icon
+  adaptive_icon_background: "#4CAF50"
+  adaptive_icon_foreground: "assets/images/app_icon_fg.png"
+  
+  # iOS specific
+  remove_alpha_ios: true
+  
+  # Web
+  web:
+    generate: true
+    image_path: "assets/images/app_icon.png"
+    background_color: "#4CAF50"
+    theme_color: "#4CAF50"
+  
+  # Windows
+  windows:
+    generate: true
+    image_path: "assets/images/app_icon.png"
+    icon_size: 48
